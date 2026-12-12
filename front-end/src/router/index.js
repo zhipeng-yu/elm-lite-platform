@@ -30,6 +30,8 @@ const routes = [
     component: () => import('@/layouts/DefaultLayout.vue'),
     children: [
       { path: 'profile', component: () => import('@/views/auth/ProfileView.vue'), meta: { accountType: 'USER' } },
+      { path: 'points/mall', component: () => import('@/views/points/PointsMallView.vue'), meta: { accountType: 'USER' } },
+      { path: 'wallet', component: () => import('@/views/wallet/WalletView.vue'), meta: { accountType: 'USER' } },
       { path: 'merchant', component: () => import('@/views/shop/MerchantDashboardView.vue'), meta: { accountType: 'MERCHANT' } },
       { path: 'merchant/orders', component: () => import('@/views/order/MerchantOrderListView.vue'), meta: { accountType: 'MERCHANT' } },
       { path: 'merchant/orders/:id', component: () => import('@/views/order/MerchantOrderDetailView.vue'), meta: { accountType: 'MERCHANT' } },

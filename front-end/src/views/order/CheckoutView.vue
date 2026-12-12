@@ -51,7 +51,8 @@
           <div class="summary">
             <p>商品小计：¥{{ formatPriceCent(selectedTotalCent) }}</p>
             <p>配送费：¥{{ formatPriceCent(deliveryFeeCent) }}</p>
-            <p v-if="discountAmountCent > 0">优惠：-¥{{ formatPriceCent(discountAmountCent) }}</p>
+            <p v-if="discountAmountCent > 0">优惠券：-¥{{ formatPriceCent(discountAmountCent) }}</p>
+            <p v-if="pointsDiscountCent > 0">积分抵扣：-¥{{ formatPriceCent(pointsDiscountCent) }}</p>
             <p class="total">合计：¥{{ formatPriceCent(payableTotalCent) }}</p>
           </div>
         </el-card>
@@ -94,6 +95,19 @@
           </p>
         </el-card>
         <el-card class="panel">
+          <template #header><span>积分抵扣</span></template>
+          <p v-if="pointsError" class="error-text" role="status">{{ pointsError }}</p>
+          <template v-else>
+            <p>可用 {{ availablePoints }} 积分，本单最多使用 {{ maxPoints }} 积分。</p>
+            <p class="points-hint">1 积分抵扣 0.01 元商品金额，配送费不参与抵扣。</p>
+            <div class="points-controls">
+              <label for="checkout-points">使用积分</label>
+              <el-input-number id="checkout-points" v-model="selectedPoints" :min="0" :max="maxPoints" :step="1" :precision="0" :disabled="loading || submitting || maxPoints === 0" />
+              <el-button :disabled="loading || submitting || maxPoints === 0" @click="selectedPoints = maxPoints">使用本单上限</el-button>
+            </div>
+          </template>
+        </el-card>
+        <el-card class="panel">
           <template #header><span>备注</span></template>
           <el-input
             v-model="remark"
@@ -127,8 +141,11 @@ import { fetchCartItems } from '@/api/cart'
 import { createOrder } from '@/api/order'
 import { listMyCoupons } from '@/api/coupon'
 import { fetchShop } from '@/api/shop'
+import { getPointsBalance } from '@/api/pointsMall'
 import { formatPriceCent } from '@/utils/format'
 import { applicableCoupons, couponDiscountCent } from '@/utils/coupon'
+import { maxCheckoutPoints, validateCheckoutPoints } from '@/utils/pointsCheckout'
+import { checkoutSubmitHint } from '@/utils/checkoutValidation'
 
 const router = useRouter()
 const loading = ref(false)
@@ -142,6 +159,9 @@ const selectedIds = ref([])
 const remark = ref('')
 const myCoupons = ref([])
 const selectedUserCouponId = ref(null)
+const availablePoints = ref(0)
+const selectedPoints = ref(0)
+const pointsError = ref('')
 const submitError = ref('')
 let initialized = false
 
@@ -177,11 +197,23 @@ const discountAmountCent = computed(() =>
   )
 )
 
+const maxPoints = computed(() => maxCheckoutPoints(availablePoints.value, selectedTotalCent.value, discountAmountCent.value))
+const pointsSelectionError = computed(() => {
+  try { validateCheckoutPoints(selectedPoints.value, maxPoints.value); return '' }
+  catch (error) { return error.message }
+})
+const pointsDiscountCent = computed(() => pointsSelectionError.value ? 0 : selectedPoints.value)
+
 const payableTotalCent = computed(() =>
   selectedTotalCent.value +
   deliveryFeeCent.value -
-  discountAmountCent.value
+  discountAmountCent.value -
+  pointsDiscountCent.value
 )
+
+watch(maxPoints, (maximum) => {
+  if (Number.isSafeInteger(selectedPoints.value) && selectedPoints.value > maximum) selectedPoints.value = maximum
+})
 
 watch(availableCoupons, (coupons) => {
   const stillAvailable = coupons.some(
@@ -200,16 +232,16 @@ function couponOptionLabel(coupon) {
   )}减¥${formatPriceCent(coupon.discountCent)}`
 }
 
-const submitHint = computed(() => {
-  if (loading.value) return '正在更新订单信息…'
-  if (!selectedItems.value.length) return '请选择要购买的商品'
-  if (selectedItems.value.some(item => item.status !== 1 || item.stock < item.quantity)) return '部分商品已下架或库存不足，请返回购物车调整'
-  if (shop.value?.businessStatus !== 1) return '店铺休息中，请营业后再下单'
-  const shortfall = (shop.value?.startPriceCent ?? 0) - selectedTotalCent.value
-  if (shortfall > 0) return `还差 ¥${formatPriceCent(shortfall)} 起送，请返回店铺加购`
-  if (addressId.value == null) return '请选择收货地址'
-  return ''
-})
+const submitHint = computed(() =>
+  checkoutSubmitHint({
+    loading: loading.value,
+    selectedItems: selectedItems.value,
+    shop: shop.value,
+    selectedTotalCent: selectedTotalCent.value,
+    addressId: addressId.value,
+    pointsSelectionError: pointsSelectionError.value
+  })
+)
 const canSubmit = computed(() => !submitHint.value && !errorMsg.value && !submitting.value)
 
 function toggle(id) {
@@ -224,14 +256,24 @@ async function load() {
   loading.value = true
   errorMsg.value = ''
   try {
-    const [addressList, cartList] = await Promise.all([
+    const [addressList, cartList, pointsResult] = await Promise.all([
       fetchAddresses(),
-      fetchCartItems()
+      fetchCartItems(),
+      getPointsBalance().then(data => ({ data }), () => ({ failed: true }))
     ])
     addresses.value = addressList
     cartItems.value = cartList
     shop.value = cartList.length > 0 ? await fetchShop(cartList[0].shopId) : null
     myCoupons.value = cartList.length > 0 ? await listMyCoupons() : []
+    const balance = pointsResult.data?.availablePoints
+    if (pointsResult.failed || !Number.isSafeInteger(balance) || balance < 0) {
+      availablePoints.value = 0
+      selectedPoints.value = 0
+      pointsError.value = '积分余额暂时无法获取，可不使用积分下单，或点击重新加载。'
+    } else {
+      availablePoints.value = balance
+      pointsError.value = ''
+    }
     const defaultAddress = addressList.find((address) => address.isDefault === 1)
     addressId.value = initialized
       ? (addressList.some(address => address.id === addressId.value) ? addressId.value : null)
@@ -265,11 +307,14 @@ async function handleSubmit() {
         selectedUserCouponId.value
     }
 
+    if (selectedPoints.value > 0) payload.pointsToUse = selectedPoints.value
+
     const order = await createOrder(payload)
     ElMessage.success('下单成功')
     initialized = false
     remark.value = ''
     selectedUserCouponId.value = null
+    selectedPoints.value = 0
     router.replace(`/orders/${order.id}`)
   } catch (error) {
     submitError.value = error.response?.data?.msg || '网络暂时中断，尚未确认下单结果，请先查看订单再重试'
@@ -351,6 +396,9 @@ onActivated(load)
   font-size: 16px;
   font-weight: 700;
 }
+
+.points-hint { color: #606266; font-size: 13px; margin: 8px 0 12px; }
+.points-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 
 .footer {
   text-align: right;
