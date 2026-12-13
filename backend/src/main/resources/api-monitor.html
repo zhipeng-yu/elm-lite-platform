@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API 接口监控</title>
+  <style>
+    :root { font-family: "Microsoft YaHei", system-ui, sans-serif; color: #17233e; background: #f2f5fa; }
+    body { margin: 0; } header { background: #1267c7; color: white; padding: 22px 5%; }
+    header h1 { margin: 0; font-size: 23px; } header p { margin: 7px 0 0; opacity: .85; font-size: 14px; }
+    main { max-width: 1180px; margin: 28px auto; padding: 0 20px; }
+    .overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+    .card, section { background: white; border: 1px solid #dce5f1; border-radius: 12px; padding: 20px; }
+    .label { color: #60718c; font-size: 14px; } .value { font-size: 30px; font-weight: 700; margin-top: 8px; }
+    section { margin-top: 16px; } h2 { margin: 0 0 14px; font-size: 18px; }
+    canvas { width: 100%; height: 190px; display: block; } .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid #e8eef6; }
+    th { color: #60718c; font-weight: 600; } td.path { overflow-wrap: anywhere; }
+    #notice { color: #60718c; font-size: 14px; } ul { margin: 0; padding-left: 20px; }
+    li { margin: 8px 0; font-size: 14px; } .warning { color: #a64915; }
+    @media (max-width: 550px) { main { padding: 0 12px; margin-top: 16px; } section, .card { padding: 15px; } }
+  </style>
+</head>
+<body>
+  <header><h1>API 接口监控</h1><p>仅统计本机服务的接口请求，不展示请求参数或身份信息</p></header>
+  <main>
+    <div class="overview">
+      <div class="card"><div class="label">最近一秒请求数</div><div class="value" id="last">—</div></div>
+      <div class="card"><div class="label">单接口 TPS 告警阈值</div><div class="value" id="threshold">—</div></div>
+      <div class="card"><div class="label">已记录接口</div><div class="value" id="endpoint-count">—</div></div>
+    </div>
+    <section><h2>最近 60 秒请求数</h2><canvas id="chart" width="1000" height="190"></canvas><p id="notice">正在加载监控数据…</p></section>
+    <section><h2>接口统计</h2><div class="scroll"><table><thead><tr><th>方法</th><th>接口路径</th><th>最近一秒 TPS</th><th>累计请求</th><th>5xx 错误</th><th>平均耗时</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+    <section><h2>最近告警</h2><ul id="alerts"><li>暂无告警</li></ul></section>
+  </main>
+  <script>
+    const id = name => document.getElementById(name);
+    function graph(history) {
+      const canvas = id('chart'), ctx = canvas.getContext('2d');
+      const width = canvas.width, height = canvas.height;
+      ctx.clearRect(0, 0, width, height);
+      ctx.strokeStyle = '#dfe8f4'; ctx.beginPath(); ctx.moveTo(0, height - 24); ctx.lineTo(width, height - 24); ctx.stroke();
+      if (!history.length) return;
+      const max = Math.max(1, ...history.map(item => item.requests));
+      const step = width / Math.max(1, history.length - 1);
+      ctx.strokeStyle = '#1267c7'; ctx.lineWidth = 3; ctx.beginPath();
+      history.forEach((item, index) => {
+        const x = index * step, y = height - 24 - (item.requests / max) * (height - 42);
+        if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+    function updateTable(endpoints) {
+      const body = id('rows'); body.replaceChildren();
+      if (!endpoints.length) {
+        const row = document.createElement('tr'), cell = document.createElement('td');
+        cell.colSpan = 6; cell.textContent = '暂无接口请求'; row.append(cell); body.append(row); return;
+      }
+      endpoints.forEach(item => {
+        const row = document.createElement('tr');
+        [item.method, item.path, item.lastSecondTps, item.totalRequests, item.errors,
+         Number(item.averageMillis).toFixed(2) + ' ms'].forEach((value, index) => {
+          const cell = document.createElement('td'); cell.textContent = value;
+          if (index === 1) cell.className = 'path'; row.append(cell);
+        });
+        body.append(row);
+      });
+    }
+    function updateAlerts(alerts) {
+      const list = id('alerts'); list.replaceChildren();
+      if (!alerts.length) { const item = document.createElement('li'); item.textContent = '暂无告警'; list.append(item); return; }
+      alerts.slice().reverse().forEach(alert => {
+        const item = document.createElement('li'); item.className = 'warning';
+        item.textContent = new Date(alert.epochSecond * 1000).toLocaleTimeString() + '  ' + alert.method + ' '
+          + alert.path + '：' + alert.observed + ' TPS，超过阈值 ' + alert.threshold;
+        list.append(item);
+      });
+    }
+    async function refresh() {
+      try {
+        const response = await fetch('/apistat/data', { cache: 'no-store' });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        id('last').textContent = data.lastSecondTps;
+        id('threshold').textContent = data.threshold;
+        id('endpoint-count').textContent = data.endpoints.length;
+        id('notice').textContent = '每秒刷新；曲线及 TPS 按已结束的完整自然秒统计。';
+        updateTable(data.endpoints); updateAlerts(data.alerts); graph(data.history);
+      } catch (error) { id('notice').textContent = '获取监控数据失败：' + error.message; }
+    }
+    refresh(); setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

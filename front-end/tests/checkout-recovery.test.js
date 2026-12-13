@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import { ref, computed, watch, nextTick } from 'vue'
 import { applicableCoupons, couponDiscountCent } from '../src/utils/coupon.js'
+import { maxCheckoutPoints, validateCheckoutPoints } from '../src/utils/pointsCheckout.js'
+import { checkoutSubmitHint } from '../src/utils/checkoutValidation.js'
 
 async function page() {
   const source = await readFile(new URL('../src/views/order/CheckoutView.vue', import.meta.url), 'utf8')
@@ -21,8 +23,9 @@ async function page() {
     fetchCartItems: async () => data.items,
     fetchShop: async () => data.shop,
     listMyCoupons: async () => data.coupons,
+    getPointsBalance: async () => ({ availablePoints: 0 }),
     createOrder: async () => { data.calls++; return { id: 9 } },
-    applicableCoupons, couponDiscountCent,
+    applicableCoupons, couponDiscountCent, maxCheckoutPoints, validateCheckoutPoints, checkoutSubmitHint,
     formatPriceCent: value => (value / 100).toFixed(2),
     ElMessage: { success() {}, error() {} }
   })
